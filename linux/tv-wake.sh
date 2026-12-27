@@ -138,12 +138,12 @@ fetch_brightness() {
         const cloud = Number(data?.current?.cloud_cover ?? 0);
         const nowIso = String(data?.current?.time || "");
         const sunsetIso = String(data?.daily?.sunset?.[0] || "");
-        if (isDay === 0) { console.log("30 night"); return; }
         if (nowIso && sunsetIso) {
           const minsToSunset = (Date.parse(sunsetIso) - Date.parse(nowIso)) / 60000;
-          if (Number.isFinite(minsToSunset) && minsToSunset <= 60) { console.log("40 evening"); return; }
+          if (Number.isFinite(minsToSunset) && minsToSunset <= 60 && minsToSunset > -35) { console.log("50 twilight"); return; }
         }
-        if (cloud >= 85) { console.log("40 overcast"); return; }
+        if (isDay === 0) { console.log("30 night"); return; }
+        if (cloud >= 85) { console.log("50 overcast"); return; }
         if (cloud >= 50) { console.log("60 cloudy"); return; }
         console.log("100 sunny");
       } catch {

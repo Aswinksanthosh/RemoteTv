@@ -74,12 +74,14 @@ export function pickBrightness(data) {
   const cloud = Number(data?.current?.cloud_cover ?? 0)
   const nowIso = String(data?.current?.time || '')
   const sunsetIso = String(data?.daily?.sunset?.[0] || '')
-  if (isDay === 0) return { level: 30, reason: 'night' }
   if (nowIso && sunsetIso) {
     const minsToSunset = (Date.parse(sunsetIso) - Date.parse(nowIso)) / 60000
-    if (Number.isFinite(minsToSunset) && minsToSunset <= 60) return { level: 40, reason: 'evening' }
+    if (Number.isFinite(minsToSunset) && minsToSunset <= 60 && minsToSunset > -35) {
+      return { level: 50, reason: 'twilight' }
+    }
   }
-  if (cloud >= 85) return { level: 40, reason: 'overcast' }
+  if (isDay === 0) return { level: 30, reason: 'night' }
+  if (cloud >= 85) return { level: 50, reason: 'overcast' }
   if (cloud >= 50) return { level: 60, reason: 'cloudy' }
   return { level: 100, reason: 'sunny' }
 }
