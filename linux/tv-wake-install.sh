@@ -2,7 +2,7 @@
 # Install a systemd user service on Bazzite that wakes your TV, switches to HDMI 1-4,
 # sets TV volume (0-100), and optionally adjusts backlight from weather + sunset when HDMI is connected.
 # Usage:
-#   bash linux/tv-wake-install.sh <TV_IP> [HDMI 1-4, default 3] [VOL 0-100, default 30] [LAT] [LON]
+#   bash linux/tv-wake-install.sh <TV_IP> [HDMI 1-4, default 3] [VOL 0-100, default 40] [LAT] [LON]
 #   bash linux/tv-wake-install.sh --status | --test | --remove
 set -euo pipefail
 
@@ -47,7 +47,7 @@ esac
 
 TV_IP="$1"
 TV_HDMI="${2:-3}"
-TV_VOL="${3:-30}"
+TV_VOL="${3:-40}"
 TV_LAT="${4:-}"
 TV_LON="${5:-}"
 

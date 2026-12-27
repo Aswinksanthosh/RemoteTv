@@ -45,7 +45,7 @@ async function setup() {
 
     const ip = await ask('TV IP address (Settings > My Fire TV > About > Network)', existing?.ip || '')
     const hdmi = await ask('HDMI port (1-4)', existing?.hdmi ?? 3)
-    const vol = await ask('Volume on boot (0-100, or blank to leave unchanged)', existing?.vol ?? 30)
+    const vol = await ask('Volume on boot (0-100, or blank to leave unchanged)', existing?.vol ?? 40)
     const lat = await ask('City latitude for hourly weather/sunset brightness (blank to skip)', existing?.lat ?? '')
     const lon = lat ? await ask('City longitude', existing?.lon ?? '') : ''
 
