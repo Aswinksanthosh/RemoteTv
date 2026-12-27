@@ -10,9 +10,25 @@ import { join } from 'node:path'
 
 export const HDMI_KEYS = { 1: 243, 2: 244, 3: 245, 4: 246 }
 export const TV_TASK_NAME = 'RemoteTv-Wake'
+export const TV_WEATHER_TASK_NAME = 'RemoteTv-Weather'
 
 export function tvConfigPath(home = homedir()) {
   return join(home, '.remotetv', 'tv-wake.json')
+}
+
+export function tvStatePath(home = homedir()) {
+  return join(home, '.remotetv', 'tv-brightness.state')
+}
+
+export function readLastBrightness(file = tvStatePath()) {
+  if (!existsSync(file)) return null
+  const n = Number(readFileSync(file, 'utf8').trim())
+  return Number.isInteger(n) && n >= 0 && n <= 100 ? n : null
+}
+
+export function writeLastBrightness(level, file = tvStatePath()) {
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, `${Math.round(Number(level))}\n`, { mode: 0o600 })
 }
 
 export function validateTvConfig(raw) {
@@ -145,6 +161,8 @@ export async function runTvWake(cfg, deps = {}) {
   const run = deps.run || runProcess
   const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)))
   const force = Boolean(deps.force)
+  const brightnessOnly = Boolean(deps.brightnessOnly)
+  const stateFile = deps.stateFile || tvStatePath()
   const checkHdmi = deps.checkHdmi || isHdmiConnectedWin
   const getWeather = deps.getWeather || fetchWeather
   const log = deps.log || console.log
@@ -155,6 +173,49 @@ export async function runTvWake(cfg, deps = {}) {
       log('No HDMI display connected: skipping TV wake.')
       return { skipped: true }
     }
+  }
+
+  if (brightnessOnly) {
+    if (clean.lat === null || clean.lon === null) {
+      log('Weather coordinates not set: skipping hourly brightness check.')
+      return { skipped: true }
+    }
+    let data = null
+    try {
+      data = await getWeather(clean.lat, clean.lon)
+    } catch {
+      return { skipped: true }
+    }
+    if (!data) return { skipped: true }
+    const brightness = pickBrightness(data)
+    const prev = readLastBrightness(stateFile)
+    if (!force && prev === brightness.level) {
+      log(`TV brightness unchanged (${brightness.level}, ${brightness.reason}).`)
+      return { skipped: true, unchanged: true, brightness }
+    }
+    const adb = deps.adb || (await findAdbWin(run))
+    if (!adb) throw new Error('adb not found. Run Setup-TV-Wake.cmd or install Google.PlatformTools.')
+    const target = `${clean.ip}:5555`
+    let ok = false
+    for (let i = 0; i < 5; i++) {
+      const r = await run(adb, ['connect', target])
+      if (/connected to|already connected/i.test(r.stdout + r.stderr)) {
+        ok = true
+        break
+      }
+      await sleep(2000)
+    }
+    if (!ok) throw new Error(`Could not connect to TV over ADB at ${target}.`)
+    await run(adb, ['-s', target, 'shell', 'input', 'keyevent', '176'])
+    await sleep(1000)
+    await run(adb, ['-s', target, 'shell', 'input', 'keyevent', '20', '20', '23'])
+    await sleep(1000)
+    for (const chunk of backlightKeyChunks(brightness.level)) {
+      await run(adb, ['-s', target, 'shell', 'input', 'keyevent', ...chunk])
+    }
+    writeLastBrightness(brightness.level, stateFile)
+    log(`TV brightness updated: ${brightness.level} (${brightness.reason}).`)
+    return { skipped: false, brightnessOnly: true, brightness }
   }
 
   const adb = deps.adb || (await findAdbWin(run))
@@ -196,6 +257,7 @@ export async function runTvWake(cfg, deps = {}) {
         for (const chunk of backlightKeyChunks(brightness.level)) {
           await run(adb, ['-s', target, 'shell', 'input', 'keyevent', ...chunk])
         }
+        writeLastBrightness(brightness.level, stateFile)
         log(`TV brightness: ${brightness.level} (${brightness.reason}).`)
       }
     } catch {

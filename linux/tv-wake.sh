@@ -2,23 +2,26 @@
 # Wake a TCL Fire TV over ADB, switch to HDMI 1-4, set volume (0-100), and optionally
 # adjust backlight from live weather + sunset (Open-Meteo) when an HDMI cable is connected.
 # Config lives ONLY in ~/.config/remotetv/tv-wake.env (never stored in GitHub).
-# Usage: bash linux/tv-wake.sh [--force]
+# Usage: bash linux/tv-wake.sh [--brightness-only] [--force]
 set -euo pipefail
 
 CONF_DIR="${CONF_DIR:-$HOME/.config/remotetv}"
 ENV_FILE="${ENV_FILE:-$CONF_DIR/tv-wake.env}"
+STATE_FILE="${STATE_FILE:-$CONF_DIR/tv-brightness.state}"
 DRM_DIR="${DRM_DIR:-/sys/class/drm}"
 ADB_BIN="${ADB_BIN:-}"
 NODE_BIN="${NODE_BIN:-}"
 SLEEP_BIN="${SLEEP_BIN:-sleep}"
 WEATHER_JSON="${WEATHER_JSON:-}"
 FORCE=0
-if [ "${1:-}" = "--force" ]; then
-  FORCE=1
-elif [ -n "${1:-}" ]; then
-  echo "Usage: tv-wake.sh [--force]" >&2
-  exit 2
-fi
+BRIGHTNESS_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    --brightness-only) BRIGHTNESS_ONLY=1 ;;
+    *) echo "Usage: tv-wake.sh [--brightness-only] [--force]" >&2; exit 2 ;;
+  esac
+done
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "Not set up: $ENV_FILE is missing. Run: bash linux/tv-wake-install.sh <TV_IP> [1-4] [vol] [lat] [lon]" >&2
@@ -98,20 +101,96 @@ if [ -z "$NODE_BIN" ]; then
 fi
 
 TARGET="$TV_IP:5555"
-CONNECTED=0
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  OUT=$("$ADB_BIN" connect "$TARGET" 2>&1 || true)
-  if echo "$OUT" | grep -qiE "connected to|already connected"; then
-    CONNECTED=1
-    break
-  fi
-  "$SLEEP_BIN" 2
-done
 
-if [ "$CONNECTED" -eq 0 ]; then
+adb_connect() {
+  local tries="$1" i out
+  for ((i=0; i<tries; i++)); do
+    out=$("$ADB_BIN" connect "$TARGET" 2>&1 || true)
+    if echo "$out" | grep -qiE "connected to|already connected"; then
+      return 0
+    fi
+    "$SLEEP_BIN" 2
+  done
   echo "Could not connect to TV over ADB at $TARGET." >&2
-  exit 1
+  return 1
+}
+
+fetch_brightness() {
+  if [ -z "$TV_LAT" ] || [ -z "$TV_LON" ] || [ -z "$NODE_BIN" ]; then
+    return 0
+  fi
+  if ! [[ "$TV_LAT" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$TV_LON" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+    return 0
+  fi
+  "$NODE_BIN" -e '
+    (async () => {
+      try {
+        let data;
+        if (process.env.WEATHER_JSON) {
+          data = JSON.parse(process.env.WEATHER_JSON);
+        } else {
+          const url = `https://api.open-meteo.com/v1/forecast?latitude=${process.env.TV_LAT}&longitude=${process.env.TV_LON}&current=cloud_cover,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1`;
+          const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+          if (!res.ok) process.exit(0);
+          data = await res.json();
+        }
+        const isDay = Number(data?.current?.is_day);
+        const cloud = Number(data?.current?.cloud_cover ?? 0);
+        const nowIso = String(data?.current?.time || "");
+        const sunsetIso = String(data?.daily?.sunset?.[0] || "");
+        if (isDay === 0) { console.log("30 night"); return; }
+        if (nowIso && sunsetIso) {
+          const minsToSunset = (Date.parse(sunsetIso) - Date.parse(nowIso)) / 60000;
+          if (Number.isFinite(minsToSunset) && minsToSunset <= 60) { console.log("60 evening"); return; }
+        }
+        if (cloud >= 65) { console.log("60 cloudy"); return; }
+        console.log("100 sunny");
+      } catch {
+        // Offline or timeout: skip brightness cleanly.
+      }
+    })();
+  ' TV_LAT="$TV_LAT" TV_LON="$TV_LON" WEATHER_JSON="$WEATHER_JSON" 2>/dev/null || true
+}
+
+apply_backlight() {
+  local val="$1" why="$2"
+  local keys i
+  "$ADB_BIN" -s "$TARGET" shell input keyevent 176
+  "$SLEEP_BIN" 1
+  "$ADB_BIN" -s "$TARGET" shell input keyevent 20 20 23
+  "$SLEEP_BIN" 1
+  keys=(20 20)
+  for ((i=0; i<100; i++)); do keys+=(21); done
+  for ((i=0; i<val; i++)); do keys+=(22); done
+  keys+=(4 4 4)
+  for ((i=0; i<${#keys[@]}; i+=25)); do
+    "$ADB_BIN" -s "$TARGET" shell input keyevent "${keys[@]:i:25}"
+  done
+  mkdir -p "$(dirname "$STATE_FILE")"
+  printf '%s\n' "$val" > "$STATE_FILE"
+  echo "TV brightness: $val ($why)."
+}
+
+if [ "$BRIGHTNESS_ONLY" -eq 1 ]; then
+  BRIGHT="$(fetch_brightness)"
+  MODE_VAL=$(printf '%s' "$BRIGHT" | awk '{print $1}')
+  MODE_WHY=$(printf '%s' "$BRIGHT" | awk '{print $2}')
+  if ! [[ "$MODE_VAL" =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
+    echo "Weather unavailable: skipping hourly brightness check."
+    exit 0
+  fi
+  PREV_VAL=""
+  [ -r "$STATE_FILE" ] && PREV_VAL=$(tr -d '[:space:]' < "$STATE_FILE" 2>/dev/null || true)
+  if [ "$FORCE" -eq 0 ] && [ "$PREV_VAL" = "$MODE_VAL" ]; then
+    echo "TV brightness unchanged ($MODE_VAL, $MODE_WHY)."
+    exit 0
+  fi
+  adb_connect 5 || exit 1
+  apply_backlight "$MODE_VAL" "$MODE_WHY"
+  exit 0
 fi
+
+adb_connect 10 || exit 1
 
 "$ADB_BIN" -s "$TARGET" shell input keyevent 224
 "$SLEEP_BIN" 2
@@ -123,64 +202,10 @@ if [ -n "$TV_VOL" ]; then
   echo "TV volume set to $TV_VOL%."
 fi
 
-# Optional weather + sunset backlight (proven TCL Fire TV Picture menu sequence from RemoteTv).
-if [ -n "$TV_LAT" ] && [ -n "$TV_LON" ] && [ -n "$NODE_BIN" ]; then
-  if [[ "$TV_LAT" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] && [[ "$TV_LON" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
-    BRIGHT=$("$NODE_BIN" -e '
-      (async () => {
-        try {
-          let data;
-          if (process.env.WEATHER_JSON) {
-            data = JSON.parse(process.env.WEATHER_JSON);
-          } else {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${process.env.TV_LAT}&longitude=${process.env.TV_LON}&current=cloud_cover,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-            if (!res.ok) process.exit(0);
-            data = await res.json();
-          }
-          const isDay = Number(data?.current?.is_day);
-          const cloud = Number(data?.current?.cloud_cover ?? 0);
-          const nowIso = String(data?.current?.time || "");
-          const sunsetIso = String(data?.daily?.sunset?.[0] || "");
-          if (isDay === 0) { console.log("30 night"); return; }
-          if (nowIso && sunsetIso) {
-            const minsToSunset = (Date.parse(sunsetIso) - Date.parse(nowIso)) / 60000;
-            if (Number.isFinite(minsToSunset) && minsToSunset <= 60) { console.log("60 evening"); return; }
-          }
-          if (cloud >= 65) { console.log("60 cloudy"); return; }
-          console.log("100 sunny");
-        } catch {
-          // Offline or timeout: skip brightness cleanly.
-        }
-      })();
-    ' TV_LAT="$TV_LAT" TV_LON="$TV_LON" WEATHER_JSON="$WEATHER_JSON" 2>/dev/null || true)
-
-    MODE_VAL=$(printf '%s' "$BRIGHT" | awk '{print $1}')
-    MODE_WHY=$(printf '%s' "$BRIGHT" | awk '{print $2}')
-
-    if [ "$MODE_VAL" = "reset" ]; then
-      "$SLEEP_BIN" 2
-      "$ADB_BIN" -s "$TARGET" shell input keyevent 176
-      "$SLEEP_BIN" 1
-      "$ADB_BIN" -s "$TARGET" shell input keyevent 20 20 23
-      "$SLEEP_BIN" 1
-      "$ADB_BIN" -s "$TARGET" shell input keyevent 20 23 23 4 4 4
-      echo "TV brightness: Reset ($MODE_WHY)."
-    elif [[ "$MODE_VAL" =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
-      "$SLEEP_BIN" 2
-      "$ADB_BIN" -s "$TARGET" shell input keyevent 176
-      "$SLEEP_BIN" 1
-      "$ADB_BIN" -s "$TARGET" shell input keyevent 20 20 23
-      "$SLEEP_BIN" 1
-      # Send Down x2, Left x100, Right xMODE_VAL, Back x3 in 25-key chunks (proven on Fire OS 8).
-      KEYS=(20 20)
-      for ((i=0; i<100; i++)); do KEYS+=(21); done
-      for ((i=0; i<MODE_VAL; i++)); do KEYS+=(22); done
-      KEYS+=(4 4 4)
-      for ((i=0; i<${#KEYS[@]}; i+=25)); do
-        "$ADB_BIN" -s "$TARGET" shell input keyevent "${KEYS[@]:i:25}"
-      done
-      echo "TV brightness: $MODE_VAL ($MODE_WHY)."
-    fi
-  fi
+BRIGHT="$(fetch_brightness)"
+MODE_VAL=$(printf '%s' "$BRIGHT" | awk '{print $1}')
+MODE_WHY=$(printf '%s' "$BRIGHT" | awk '{print $2}')
+if [[ "$MODE_VAL" =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
+  "$SLEEP_BIN" 2
+  apply_backlight "$MODE_VAL" "$MODE_WHY"
 fi

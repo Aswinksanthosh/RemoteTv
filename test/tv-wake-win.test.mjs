@@ -64,11 +64,13 @@ test('runTvWake skips when HDMI is disconnected and runs full sequence when conn
   assert.equal(skipped.skipped, true)
   assert.equal(calls.length, 0)
 
+  const stateFile = join(mkdtempSync(join(tmpdir(), 'tvst-')), 'tv-brightness.state')
   const res = await runTvWake(
     { ip: '192.0.2.50', hdmi: 3, vol: 30, lat: 40, lon: -70 },
     {
       run: fakeRun,
       sleep: noop,
+      stateFile,
       checkHdmi: async () => true,
       adb: 'adb',
       getWeather: async () => ({ current: { is_day: 0, cloud_cover: 0, time: '2026-12-26T22:00' }, daily: { sunset: ['2026-12-26T16:25'] } }),
@@ -81,4 +83,44 @@ test('runTvWake skips when HDMI is disconnected and runs full sequence when conn
   assert.ok(calls.some((c) => c.includes('input keyevent 245')))
   assert.ok(calls.some((c) => c.includes('cmd media_session volume --stream 3 --set 30')))
   assert.ok(calls.some((c) => c.includes('input keyevent 176')))
+
+  // Hourly brightnessOnly skips ADB when weather brightness is unchanged (30 -> 30).
+  calls.length = 0
+  const same = await runTvWake(
+    { ip: '192.0.2.50', hdmi: 3, vol: 30, lat: 40, lon: -70 },
+    {
+      run: fakeRun,
+      sleep: noop,
+      stateFile,
+      brightnessOnly: true,
+      checkHdmi: async () => true,
+      adb: 'adb',
+      getWeather: async () => ({ current: { is_day: 0, cloud_cover: 0, time: '2026-12-26T23:00' }, daily: { sunset: ['2026-12-26T16:25'] } }),
+      log: () => {},
+    },
+  )
+  assert.equal(same.skipped, true)
+  assert.equal(same.unchanged, true)
+  assert.equal(calls.length, 0)
+
+  // Hourly brightnessOnly updates backlight only (no wake/HDMI/volume) when level changes (30 -> 100).
+  const changed = await runTvWake(
+    { ip: '192.0.2.50', hdmi: 3, vol: 30, lat: 40, lon: -70 },
+    {
+      run: fakeRun,
+      sleep: noop,
+      stateFile,
+      brightnessOnly: true,
+      checkHdmi: async () => true,
+      adb: 'adb',
+      getWeather: async () => ({ current: { is_day: 1, cloud_cover: 10, time: '2026-12-27T11:00' }, daily: { sunset: ['2026-12-27T16:25'] } }),
+      log: () => {},
+    },
+  )
+  assert.equal(changed.skipped, false)
+  assert.deepEqual(changed.brightness, { level: 100, reason: 'sunny' })
+  assert.ok(calls.some((c) => c.includes('input keyevent 176')))
+  assert.equal(calls.some((c) => c.includes('input keyevent 224')), false)
+  assert.equal(calls.some((c) => c.includes('input keyevent 245')), false)
+  assert.equal(calls.some((c) => c.includes('media_session')), false)
 })

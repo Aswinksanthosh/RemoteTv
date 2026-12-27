@@ -80,9 +80,25 @@ test('tv-wake uses 100 on a sunny day and 60 on a cloudy day', { skip }, () => {
   })
   assert.equal(r2.status, 0, r2.stderr)
   assert.match(r2.stdout, /TV brightness: 60 \(cloudy\)/)
+
+  // Hourly --brightness-only skips when level is unchanged (still 60)
+  const r3 = spawnSync('bash', [wake, '--brightness-only'], {
+    encoding: 'utf8',
+    env: { ...process.env, CONF_DIR: dir, DRM_DIR: drm, ADB_BIN: fakeAdb, SLEEP_BIN: fakeSleep, WEATHER_JSON: cloudy },
+  })
+  assert.equal(r3.status, 0, r3.stderr)
+  assert.match(r3.stdout, /TV brightness unchanged \(60, cloudy\)/)
+
+  // Hourly --brightness-only updates when level changes (60 -> 100)
+  const r4 = spawnSync('bash', [wake, '--brightness-only'], {
+    encoding: 'utf8',
+    env: { ...process.env, CONF_DIR: dir, DRM_DIR: drm, ADB_BIN: fakeAdb, SLEEP_BIN: fakeSleep, WEATHER_JSON: sunny },
+  })
+  assert.equal(r4.status, 0, r4.stderr)
+  assert.match(r4.stdout, /TV brightness: 100 \(sunny\)/)
 })
 
-test('tv-wake-install validates IP, HDMI, volume, and coordinates, writes env and unit, and removes cleanly', { skip }, () => {
+test('tv-wake-install validates IP, HDMI, volume, and coordinates, writes env, units and hourly timer, and removes cleanly', { skip }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'tvinst-'))
   const unitDir = join(dir, 'units')
   const fakeSys = join(dir, 'fake-systemctl.sh')
@@ -94,13 +110,17 @@ test('tv-wake-install validates IP, HDMI, volume, and coordinates, writes env an
   assert.equal(spawnSync('bash', [install, '192.0.2.50', '3', '150'], { env }).status, 2)
   assert.equal(spawnSync('bash', [install, '192.0.2.50', '3', '30', 'abc', '-75'], { env }).status, 2)
 
-  const ok = spawnSync('bash', [install, '192.0.2.50', '3', '30', '40.00', '-75.70'], { encoding: 'utf8', env })
+  const ok = spawnSync('bash', [install, '192.0.2.50', '3', '30', '40.00', '-70.00'], { encoding: 'utf8', env })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.equal(readFileSync(join(dir, 'tv-wake.env'), 'utf8'), 'TV_IP=192.0.2.50\nTV_HDMI=3\nTV_VOL=30\nTV_LAT=40.00\nTV_LON=-75.70\n')
+  assert.equal(readFileSync(join(dir, 'tv-wake.env'), 'utf8'), 'TV_IP=192.0.2.50\nTV_HDMI=3\nTV_VOL=30\nTV_LAT=40.00\nTV_LON=-70.00\n')
   assert.ok(existsSync(join(unitDir, 'remotetv-wake.service')))
+  assert.ok(existsSync(join(unitDir, 'remotetv-weather.service')))
+  assert.ok(existsSync(join(unitDir, 'remotetv-weather.timer')))
 
   const rm = spawnSync('bash', [install, '--remove'], { encoding: 'utf8', env })
   assert.equal(rm.status, 0, rm.stderr)
   assert.equal(existsSync(join(unitDir, 'remotetv-wake.service')), false)
+  assert.equal(existsSync(join(unitDir, 'remotetv-weather.service')), false)
+  assert.equal(existsSync(join(unitDir, 'remotetv-weather.timer')), false)
   assert.equal(existsSync(join(dir, 'tv-wake.env')), false)
 })

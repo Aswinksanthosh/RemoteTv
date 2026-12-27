@@ -13,12 +13,18 @@ ENV_FILE="$CONF_DIR/tv-wake.env"
 UNIT_DIR="${UNIT_DIR:-$HOME/.config/systemd/user}"
 UNIT_NAME="remotetv-wake.service"
 UNIT_FILE="$UNIT_DIR/$UNIT_NAME"
+WEATHER_SVC="remotetv-weather.service"
+WEATHER_TIMER="remotetv-weather.timer"
+WEATHER_SVC_FILE="$UNIT_DIR/$WEATHER_SVC"
+WEATHER_TIMER_FILE="$UNIT_DIR/$WEATHER_TIMER"
+STATE_FILE="$CONF_DIR/tv-brightness.state"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 
 case "${1:-}" in
   --status)
     [ -f "$ENV_FILE" ] && echo "Config: $ENV_FILE (present)" || echo "Config: missing"
     "$SYSTEMCTL" --user status "$UNIT_NAME" --no-pager || true
+    "$SYSTEMCTL" --user status "$WEATHER_TIMER" --no-pager || true
     exit 0
     ;;
   --test)
@@ -26,9 +32,10 @@ case "${1:-}" in
     ;;
   --remove)
     "$SYSTEMCTL" --user disable --now "$UNIT_NAME" 2>/dev/null || true
-    rm -f "$UNIT_FILE" "$ENV_FILE"
+    "$SYSTEMCTL" --user disable --now "$WEATHER_TIMER" 2>/dev/null || true
+    rm -f "$UNIT_FILE" "$WEATHER_SVC_FILE" "$WEATHER_TIMER_FILE" "$ENV_FILE" "$STATE_FILE"
     "$SYSTEMCTL" --user daemon-reload || true
-    echo "Removed $UNIT_NAME and $ENV_FILE."
+    echo "Removed $UNIT_NAME, $WEATHER_TIMER, and $ENV_FILE."
     exit 0
     ;;
   ""|-h|--help)
@@ -58,7 +65,7 @@ if [ -n "$TV_VOL" ] && ! [[ "$TV_VOL" =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
 fi
 if [ -n "$TV_LAT" ] || [ -n "$TV_LON" ]; then
   if ! [[ "$TV_LAT" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$TV_LON" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
-    echo "Latitude and longitude must be numbers (e.g. 45.42 -75.70)." >&2
+    echo "Latitude and longitude must be numbers (e.g. 40.00 -70.00)." >&2
     exit 2
   fi
 fi
@@ -75,7 +82,7 @@ chmod 600 "$ENV_FILE"
 
 cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=Vibe Hub: wake TV, switch to HDMI $TV_HDMI, set volume and weather brightness
+Description=RemoteTv: wake TV, switch to HDMI $TV_HDMI, set volume and weather brightness
 After=network-online.target
 Wants=network-online.target
 
@@ -87,7 +94,38 @@ ExecStart=/usr/bin/env bash "$WAKE_SCRIPT"
 WantedBy=default.target
 EOF
 
+if [ -n "$TV_LAT" ] && [ -n "$TV_LON" ]; then
+  cat > "$WEATHER_SVC_FILE" <<EOF
+[Unit]
+Description=RemoteTv: hourly weather/sunset TV brightness check
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash "$WAKE_SCRIPT" --brightness-only
+EOF
+
+  cat > "$WEATHER_TIMER_FILE" <<EOF
+[Unit]
+Description=RemoteTv: check TV weather brightness every 1 hour
+
+[Timer]
+OnBootSec=1h
+OnUnitActiveSec=1h
+Unit=$WEATHER_SVC
+
+[Install]
+WantedBy=timers.target
+EOF
+else
+  "$SYSTEMCTL" --user disable --now "$WEATHER_TIMER" 2>/dev/null || true
+  rm -f "$WEATHER_SVC_FILE" "$WEATHER_TIMER_FILE"
+fi
+
 "$SYSTEMCTL" --user daemon-reload
 "$SYSTEMCTL" --user enable "$UNIT_NAME"
-echo "Installed $UNIT_NAME (HDMI $TV_HDMI, vol ${TV_VOL:-unchanged}, weather ${TV_LAT:+on}${TV_LAT:-off})."
+if [ -n "$TV_LAT" ] && [ -n "$TV_LON" ]; then
+  "$SYSTEMCTL" --user enable --now "$WEATHER_TIMER"
+fi
+echo "Installed $UNIT_NAME (HDMI $TV_HDMI, vol ${TV_VOL:-unchanged}, hourly weather ${TV_LAT:+on}${TV_LAT:-off})."
 echo "Test now with: bash linux/tv-wake-install.sh --test"
