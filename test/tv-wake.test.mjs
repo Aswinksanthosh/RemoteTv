@@ -73,7 +73,7 @@ test('tv-wake uses 100 on a sunny day and 60 on a cloudy day', { skip }, () => {
   assert.equal(r1.status, 0, r1.stderr)
   assert.match(r1.stdout, /TV brightness: 100 \(sunny\)/)
 
-  const cloudy = JSON.stringify({ current: { is_day: 1, cloud_cover: 85, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } })
+  const cloudy = JSON.stringify({ current: { is_day: 1, cloud_cover: 65, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } })
   const r2 = spawnSync('bash', [wake], {
     encoding: 'utf8',
     env: { ...process.env, CONF_DIR: dir, DRM_DIR: drm, ADB_BIN: fakeAdb, SLEEP_BIN: fakeSleep, WEATHER_JSON: cloudy },
@@ -89,13 +89,14 @@ test('tv-wake uses 100 on a sunny day and 60 on a cloudy day', { skip }, () => {
   assert.equal(r3.status, 0, r3.stderr)
   assert.match(r3.stdout, /TV brightness unchanged \(60, cloudy\)/)
 
-  // Hourly --brightness-only updates when level changes (60 -> 100)
+  // Hourly --brightness-only updates when level changes (60 -> 40 overcast)
+  const overcast = JSON.stringify({ current: { is_day: 1, cloud_cover: 95, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } })
   const r4 = spawnSync('bash', [wake, '--brightness-only'], {
     encoding: 'utf8',
-    env: { ...process.env, CONF_DIR: dir, DRM_DIR: drm, ADB_BIN: fakeAdb, SLEEP_BIN: fakeSleep, WEATHER_JSON: sunny },
+    env: { ...process.env, CONF_DIR: dir, DRM_DIR: drm, ADB_BIN: fakeAdb, SLEEP_BIN: fakeSleep, WEATHER_JSON: overcast },
   })
   assert.equal(r4.status, 0, r4.stderr)
-  assert.match(r4.stdout, /TV brightness: 100 \(sunny\)/)
+  assert.match(r4.stdout, /TV brightness: 40 \(overcast\)/)
 })
 
 test('tv-wake-install validates IP, HDMI, volume, and coordinates, writes env, units and hourly timer, and removes cleanly', { skip }, () => {

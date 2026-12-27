@@ -141,9 +141,10 @@ fetch_brightness() {
         if (isDay === 0) { console.log("30 night"); return; }
         if (nowIso && sunsetIso) {
           const minsToSunset = (Date.parse(sunsetIso) - Date.parse(nowIso)) / 60000;
-          if (Number.isFinite(minsToSunset) && minsToSunset <= 60) { console.log("60 evening"); return; }
+          if (Number.isFinite(minsToSunset) && minsToSunset <= 60) { console.log("40 evening"); return; }
         }
-        if (cloud >= 65) { console.log("60 cloudy"); return; }
+        if (cloud >= 85) { console.log("40 overcast"); return; }
+        if (cloud >= 50) { console.log("60 cloudy"); return; }
         console.log("100 sunny");
       } catch {
         // Offline or timeout: skip brightness cleanly.

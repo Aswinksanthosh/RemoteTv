@@ -39,10 +39,11 @@ test('saveTvConfig and loadTvConfig round-trip cleanly', () => {
   assert.deepEqual(loadTvConfig(file), { ip: '192.0.2.50', hdmi: 3, vol: 30, lat: 40, lon: -70 })
 })
 
-test('pickBrightness chooses Sunny=100, Cloudy=60, Evening=60, Night=30', () => {
+test('pickBrightness chooses Sunny=100, Cloudy=60, Overcast/Evening=40, Night=30', () => {
   assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 10, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 100, reason: 'sunny' })
-  assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 80, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 60, reason: 'cloudy' })
-  assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 10, time: '2026-12-26T15:45' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 60, reason: 'evening' })
+  assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 65, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 60, reason: 'cloudy' })
+  assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 92, time: '2026-12-26T12:00' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 40, reason: 'overcast' })
+  assert.deepEqual(pickBrightness({ current: { is_day: 1, cloud_cover: 10, time: '2026-12-26T15:45' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 40, reason: 'evening' })
   assert.deepEqual(pickBrightness({ current: { is_day: 0, cloud_cover: 10, time: '2026-12-26T22:00' }, daily: { sunset: ['2026-12-26T16:25'] } }), { level: 30, reason: 'night' })
 })
 
