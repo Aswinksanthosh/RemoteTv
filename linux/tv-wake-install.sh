@@ -127,5 +127,7 @@ fi
 if [ -n "$TV_LAT" ] && [ -n "$TV_LON" ]; then
   "$SYSTEMCTL" --user enable --now "$WEATHER_TIMER"
 fi
-echo "Installed $UNIT_NAME (HDMI $TV_HDMI, vol ${TV_VOL:-unchanged}, hourly weather ${TV_LAT:+on}${TV_LAT:-off})."
+WEATHER_STATE="off"
+[ -n "$TV_LAT" ] && WEATHER_STATE="on"
+echo "Installed $UNIT_NAME (HDMI $TV_HDMI, vol ${TV_VOL:-unchanged}, hourly weather $WEATHER_STATE)."
 echo "Test now with: bash linux/tv-wake-install.sh --test"

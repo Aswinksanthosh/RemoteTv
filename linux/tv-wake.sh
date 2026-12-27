@@ -122,7 +122,7 @@ fetch_brightness() {
   if ! [[ "$TV_LAT" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$TV_LON" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
     return 0
   fi
-  "$NODE_BIN" -e '
+  TV_LAT="$TV_LAT" TV_LON="$TV_LON" WEATHER_JSON="$WEATHER_JSON" "$NODE_BIN" -e '
     (async () => {
       try {
         let data;
@@ -150,7 +150,7 @@ fetch_brightness() {
         // Offline or timeout: skip brightness cleanly.
       }
     })();
-  ' TV_LAT="$TV_LAT" TV_LON="$TV_LON" WEATHER_JSON="$WEATHER_JSON" 2>/dev/null || true
+  ' 2>/dev/null || true
 }
 
 apply_backlight() {
